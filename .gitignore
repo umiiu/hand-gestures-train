@@ -1,0 +1,21 @@
+.venv/
+__pycache__/
+.gradio/
+
+# dữ liệu (nặng, có ảnh mặt người)
+dataset/
+dataset_removed/
+frames/
+video/
+video_out/
+
+# file sinh ra khi chạy
+*.npz
+wrong_images.csv
+*:Zone.Identifier
+
+# model cũ
+*.task
+exported_model/
+frames_removed/
+.record_tmp/

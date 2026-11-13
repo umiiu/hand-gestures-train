@@ -1,0 +1,9 @@
+mediapipe==0.10.14
+numpy<2
+protobuf>=4.25.3,<5
+opencv-python
+onnx<1.18
+onnxscript
+onnxruntime
+torch
+gradio
