@@ -19,3 +19,4 @@ wrong_images.csv
 exported_model/
 frames_removed/
 .record_tmp/
+aug_data/

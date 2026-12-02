@@ -7,6 +7,11 @@ from pathlib import Path
 IMG_EXTS = {".jpg", ".jpeg", ".png"}
 
 
+def norm_class(name: str) -> str:
+    """'one (2)' -> 'one'. Windows tự thêm ' (2)' khi sao chép tên trùng, đó không phải class mới."""
+    return re.sub(r"\s*\(\d+\)\s*$", "", name).strip()
+
+
 def is_zone(p: Path) -> bool:
     return p.is_file() and p.name.endswith(":Zone.Identifier")
 
@@ -39,6 +44,15 @@ def main():
     random.seed(args.seed)
     dst.mkdir(exist_ok=True)
 
+    def removed_names(cls):
+        """Tên ảnh đã bị bỏ bớt của class này (gộp cả thư mục kiểu 'one (2)' trong dataset_removed/)."""
+        names = set()
+        if removed_root.exists():
+            for d in removed_root.iterdir():
+                if d.is_dir() and norm_class(d.name) == cls:
+                    names |= {p.name for p in images_in(d)}
+        return names
+
     # ---- 1. Xoá file Zone.Identifier (rác của Windows, không phải ảnh) ----
     zones = [p for r in (src, dst) if r.exists() for p in r.rglob("*") if is_zone(p)]
     print(f"Zone.Identifier: {len(zones)} file")
@@ -46,13 +60,43 @@ def main():
         for p in zones:
             p.unlink()
 
+    # ---- 1b. Gộp thư mục kiểu "one (2)" trong dataset/ vào "one" ----
+    for d in sorted(p for p in dst.iterdir() if p.is_dir()):
+        base = norm_class(d.name)
+        if base == d.name or not base:
+            continue
+        print(f"Gộp {d.name}/ -> {base}/")
+        if args.dry_run:
+            continue
+        target = dst / base
+        target.mkdir(exist_ok=True)
+        for p in d.iterdir():
+                if not p.is_file():
+                    continue
+                dest = target / p.name
+                if not dest.exists():
+                    shutil.move(str(p), str(dest))
+                elif dest.stat().st_size == p.stat().st_size:
+                    p.unlink()                          # cùng tên, cùng dung lượng: cùng một ảnh, bỏ bản trùng
+                else:
+                    k = 1                               # cùng tên nhưng khác ảnh: đổi tên để giữ cả hai
+                    while (target / f"{p.stem}_m{k}{p.suffix}").exists():
+                        k += 1
+                    shutil.move(str(p), str(target / f"{p.stem}_m{k}{p.suffix}"))
+        try:
+            d.rmdir()
+        except OSError:
+            print(f"   (còn file lạ trong {d}/, mình không xoá thư mục này)")
+
     # ---- 2. Đẩy frames/ sang dataset/ (copy, frames/ giữ nguyên) ----
+    # Thư mục nguồn kiểu "one (2)" được đẩy vào cùng class "one".
     # Ảnh nào trước đây đã bị bỏ bớt (nằm trong dataset_removed/) thì không copy lại
     src_classes = sorted(p for p in src.iterdir() if p.is_dir())
     copied = {}
     for cls_dir in src_classes:
-        out = dst / cls_dir.name
-        gone = {p.name for p in images_in(removed_root / cls_dir.name)}
+        cls = norm_class(cls_dir.name) or cls_dir.name
+        out = dst / cls
+        gone = removed_names(cls)
         if not args.dry_run:
             out.mkdir(parents=True, exist_ok=True)
         n = 0
@@ -62,10 +106,10 @@ def main():
             if not args.dry_run:
                 shutil.copy(img, out / img.name)
             n += 1
-        copied[cls_dir.name] = n
+        copied[cls] = copied.get(cls, 0) + n
 
     # ---- 3. Cân bằng mọi class trong dataset/ về --max ảnh ----
-    names = sorted({p.name for p in dst.iterdir() if p.is_dir()} | set(copied))
+    names = sorted({norm_class(p.name) or p.name for p in dst.iterdir() if p.is_dir()} | set(copied))
     print(f"\n[{src}/ -> {dst}/, cân bằng mỗi class về {args.max} ảnh]")
     print(f"{'class':22s} {'từ frames':>10s} {'trước':>7s} {'sau':>7s} {'bỏ bớt':>7s} {'nhân bản':>9s}")
 

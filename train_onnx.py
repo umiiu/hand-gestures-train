@@ -7,30 +7,46 @@ import onnx
 import torch
 import torch.nn as nn
 
+from augment import augment
+
 torch.manual_seed(42)
 np.random.seed(42)
+aug_rng = np.random.default_rng(42)
 
 BLOCK = 150          # khi class có quá ít video: 150 khung gốc ~ 30 ảnh đã lưu (STEP=5) là một đoạn
 EPOCHS = 100
+AUG_FILE = Path("landmarks_aug.npz")     # do augment_images.py tạo (tuỳ chọn)
 
 d = np.load("landmarks.npz")
 X, y, paths, classes = d["X"], d["y"], d["paths"], list(d["classes"])
 n_classes, n_feat = len(classes), X.shape[1]
 
+if AUG_FILE.exists():
+    a = np.load(AUG_FILE)
+    if [str(c) for c in a["classes"]] == [str(c) for c in classes] and a["X"].shape[1] == n_feat:
+        X = np.concatenate([X, a["X"]])
+        y = np.concatenate([y, a["y"].astype(y.dtype)])
+        paths = np.concatenate([paths, a["paths"]])
+        print(f"Đã nạp {len(a['y'])} mẫu augmentation từ ảnh ({AUG_FILE})")
+    else:
+        print(f"CẢNH BÁO: {AUG_FILE} không khớp danh sách class hiện tại, bỏ qua. "
+              f"Chạy lại: python augment_images.py --force")
+
 
 def group_key(p):
-    """Các khung cùng một video (và các bản _dup của chúng) thuộc cùng một nhóm."""
+    """Các khung cùng một video (và các bản _dup, _aug của chúng) thuộc cùng một nhóm."""
     p = Path(p)
-    return p.parent.name + "/" + re.sub(r"(_f\d+)?(_dup\d+)?$", "", p.stem)
+    return p.parent.name + "/" + re.sub(r"(_f\d+)?(_dup\d+|_aug\d+)?$", "", p.stem)
 
 
 def frame_no(p):
-    m = re.search(r"_f(\d+)(_dup\d+)?$", Path(p).stem)
+    m = re.search(r"_f(\d+)(_dup\d+|_aug\d+)?$", Path(p).stem)
     return int(m.group(1)) if m else 0
 
 
 groups = [group_key(p) for p in paths]                      # list (np.array sẽ cắt chuỗi dài)
-is_dup = np.array(["_dup" in Path(p).stem for p in paths])
+# bản sao (_dup) và bản augmentation (_aug) chỉ được nằm trong tập train, không bao giờ vào val/test
+is_dup = np.array([("_dup" in Path(p).stem) or ("_aug" in Path(p).stem) for p in paths])
 
 # ---- Chia train/val/test theo nhóm, riêng từng class ----
 split = np.empty(len(X), dtype="<U2")
@@ -102,7 +118,7 @@ for epoch in range(1, EPOCHS + 1):
     perm = torch.randperm(len(Xtr))
     for i in range(0, len(perm), 64):
         b = perm[i:i + 64]
-        xb = Xtr[b] + 0.01 * torch.randn_like(Xtr[b])        # nhiễu nhỏ cho đỡ học vẹt
+        xb = torch.from_numpy(augment(Xtr[b].numpy(), aug_rng))   # augmentation landmark: lật gương, xoay, co giãn, nhiễu
         opt.zero_grad()
         loss_fn(model(xb), ytr[b]).backward()
         opt.step()
@@ -169,3 +185,12 @@ if data_file.exists():
     data_file.unlink()
 Path("labels.txt").write_text("\n".join(classes), encoding="utf-8")
 print(f"Đã xuất gesture_classifier.onnx (đầu vào {n_feat} số) và labels.txt")
+
+# ---- Tạo reject.npz: mẫu tham chiếu + ngưỡng khoảng cách để chặn gesture lạ (chỉ dùng ảnh gốc) ----
+from reject import build_reference
+
+ref = build_reference(X, y, groups, is_dup)
+np.savez("reject.npz", **ref)
+print("\nĐã lưu reject.npz. Ngưỡng khoảng cách từng class (nan = class chỉ có 1 video, không chặn):")
+for c, t in enumerate(ref["thr"]):
+    print(f"  {classes[c]:20s} {t:.3f}")

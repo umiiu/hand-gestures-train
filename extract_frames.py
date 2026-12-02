@@ -1,29 +1,36 @@
 import argparse
+import glob
+import re
 import sys
 from pathlib import Path
 
 import cv2
 import mediapipe as mp
 
-VIDEO_DIR = Path("video")        # thư mục chứa video
+VIDEO_DIR = Path("video")        # thư mục chứa video (quét cả thư mục con)
 OUT_DIR = Path("frames")         # ảnh cắt ra: frames/<gesture>/
 EXTS = {".mp4", ".avi", ".mov", ".mkv", ".webm"}
 
-STEP = 2               # lấy 1 khung mỗi 2 khung (30 fps -> 15 ảnh/giây). Đặt 1 để lấy hết
+STEP = 1             # lấy 1 khung mỗi 1 khung (30 fps -> 30 ảnh/giây). Đặt 1 để lấy hết
 ONLY_WITH_HAND = True   # True: chỉ lưu khung có tìm thấy bàn tay
 JPG_QUALITY = 95
 
 
+def norm_class(name: str) -> str:
+    """'one (2)' -> 'one'. Windows tự thêm ' (2)' khi sao chép tên trùng, đó không phải class mới."""
+    return re.sub(r"\s*\(\d+\)\s*$", "", name).strip()
+
+
 def class_of(video_path: Path) -> str:
-    """Tên gesture lấy từ tên video, phần trước '__'.
-    like.mp4 -> like | like__2.mp4 -> like  (nhiều video cùng một gesture)."""
-    return video_path.stem.split("__")[0]
+    """Tên gesture lấy từ tên video, phần trước '__', bỏ đuôi kiểu ' (2)'.
+    like.mp4 -> like | like__2.mp4 -> like | one (2).mp4 -> one."""
+    return norm_class(video_path.stem.split("__")[0]) or video_path.stem
 
 
 def already_done(video_path: Path) -> bool:
     """Video đã extract nếu trong frames/<gesture>/ có ảnh mang tên video đó."""
     out = OUT_DIR / class_of(video_path)
-    return out.exists() and any(out.glob(f"{video_path.stem}_f*.jpg"))
+    return out.exists() and any(out.glob(glob.escape(video_path.stem) + "_f*.jpg"))
 
 
 def extract(video_path: Path, hands):
@@ -64,7 +71,7 @@ if __name__ == "__main__":
                     help="extract lại cả video đã xử lý (frame đã xoá tay sẽ được sinh lại)")
     args = ap.parse_args()
 
-    videos = sorted(p for p in VIDEO_DIR.iterdir() if p.suffix.lower() in EXTS)
+    videos = sorted(p for p in VIDEO_DIR.rglob("*") if p.is_file() and p.suffix.lower() in EXTS)
     if args.names:
         videos = [v for v in videos if v.name in args.names]
     if not videos:
